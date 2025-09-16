@@ -1,11 +1,9 @@
 // Modules
 import fs from "fs";
 import path from "path";
-import pdf from "pdf-parse";
 import { generateObject, generateText } from "ai";
 import { google } from "@ai-sdk/google";
 import { z } from "zod";
-
 
 // SCHEMA : ContractSchema
 const contractSchema = z.object({
@@ -27,8 +25,14 @@ const contractSchema = z.object({
             obligation: z.string(),
         })
     ),
-    terminationClause: z.string(),
-    confidentialityClause: z.string(),
+    clauses: z.array(
+        z.object({
+            terminationClause: z.boolean(),
+            terminationClauseStatement: z.string(),
+            confidentialityClause: z.boolean(),
+            confidentialityClauseStatement: z.string(),
+        })
+    ),
     signatories: z.array(
         z.object({
             name: z.string(),
@@ -38,63 +42,97 @@ const contractSchema = z.object({
     ),
 });
 
-
-
-// HELPER : PDF to text converter
-const handleDataExtraction = async (pdfPath: string): Promise<string> => {
-    if (!fs.existsSync(pdfPath)) {
-        throw new Error(`FILE NOT FOUND at ${pdfPath}`);
+// HELPER : Extraction
+const handleExtractionfromPDF = async (pdfFilePath: string) => {
+    if (!fs.existsSync(pdfFilePath)) {
+        throw new Error(`FILE NOT FOUND at ${pdfFilePath}`);
     }
-    const pdfBuffer = fs.readFileSync(pdfPath);
-    const data = await pdf(pdfBuffer);
-    return data.text;
-};
 
-// HELPER : Extract contract JSON 
-const handleExtractionfromPDF = async (pdfText: string) => {
+    const fileBuffer = fs.readFileSync(pdfFilePath);
+    const base64Data = fileBuffer.toString("base64");
+    const dataUrl = `data:application/pdf;base64,${base64Data}`;
+
     const model = google("gemini-2.5-pro");
 
     const { object: extracted } = await generateObject({
         model,
         schema: contractSchema,
-        prompt: `
-      You are an AI assistant that extracts contract details in JSON format.
-      Extract all contract details strictly according to the schema provided.
-      
-      Contract text:
-      ${pdfText}
-    `,
+        messages: [
+            {
+                role: "system",
+                content: `
+                    You are an AI assistant specialized in **Contract Analysis**.  
+                    Your task is to extract contract details **strictly in JSON format** according to the provided schema.  
+
+                    IMPORTANT RULES:  
+                        1. Follow the schema exactly — do not invent extra fields.  
+                        2. If information is missing, return null or an empty string.  
+                        3. Always preserve formatting for dates, numbers, and currency if present.  
+                        4. Do not summarize or explain; only extract.
+                `,
+            },
+            {
+                role: "user",
+                content: [
+                    { type: "file", data: dataUrl, mediaType: "application/pdf" },
+                    { type: "text", text: "Here is the attached contract PDF file to extract from." },
+                ],
+            },
+        ],
     });
 
     return extracted;
 };
 
+// FUNCTION : Analyze contract based on provided instructions
+const handleContractOpinions = async (pdfFilePath: string, instructions: string[]) => {
+    if (!fs.existsSync(pdfFilePath)) {
+        throw new Error(`FILE NOT FOUND at ${pdfFilePath}`);
+    }
 
-// FUNCTION : Analyze contract based on provided instructions 
-const handleContractOpinions = async (pdfText: string, instructions: string[]) => {
+    // Convert file to base64 Data URL
+    const fileBuffer = fs.readFileSync(pdfFilePath);
+    const base64Data = fileBuffer.toString("base64");
+    const dataUrl = `data:application/pdf;base64,${base64Data}`;
+
     const model = google("gemini-2.5-pro");
-
-    const prompt = `
-    You are a contract analysis expert.
-    You must analyze the contract text and follow the instructions provided below.
-    For each instruction, provide a detailed free-text analysis.
-    Use markdown, bullet points, lists, and clear formatting where appropriate.
-    
-    Instructions to follow:
-    ${instructions.map((i, idx) => `${idx + 1}. ${i}`).join("\n")}
-
-    Contract text:
-    ${pdfText}
-    `;
 
     const { text: extractedOpinions } = await generateText({
         model,
-        prompt,
+        messages: [
+            {
+                role: "system", content: `
+                    You are a senior contract analyst. 
+                    Your task is to carefully analyze the contract text and generate insights **only** in clear, professional free-text format.
+
+                    STRICT RESPONSE RULES:
+                        - Do NOT include any acknowledgments, disclaimers, or phrases like "As an AI model…" or "Sure, here’s the analysis".
+                        - Address each instruction in the order provided.
+                        - Use **structured formatting**: markdown, bullet points, numbered lists, and subheadings where appropriate.
+                        - Keep insights concise, actionable, and easy to scan.
+                        - Highlight potential issues, risks, and red flags explicitly.
+
+                    For each instruction, provide:
+                        - A short **summary line** (bolded).
+                        - Supporting details in **bullets or numbered lists**.
+                        - Examples or clause references (if identifiable from the text).
+
+                    Instructions to follow:
+                    ${instructions.map((i, idx) => `${idx + 1}. ${i}`).join("\n")}
+                `
+            },
+            {
+                role: "user",
+                content: [
+                    { type: "file", data: dataUrl, mediaType: "application/pdf" },
+                    { type: "text", text: "Here is the attached contract PDF file for analysis." },
+                ],
+            },
+        ],
     });
 
     return extractedOpinions;
 };
-
 
 // HELPER : Loader
 const showLoader = (message: string) => {
@@ -109,17 +147,14 @@ const showLoader = (message: string) => {
 };
 
 // RUNNER
-async function main() {
+const main = async () => {
     const PDFPATH = "./contracts/GPT_CONTRACT_SAMPLE.pdf";
     console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
 
-    // Extract Text
-    const pdfText = await handleDataExtraction(PDFPATH);
-
-    // FACTS 
+    // FACTS
     console.log("========== 📑 CONTRACT FACTS EXTRACTION ==========");
     const stopFactsLoader = showLoader("Extracting structured contract details...");
-    const contractJSON = await handleExtractionfromPDF(pdfText);
+    const contractJSON = await handleExtractionfromPDF(PDFPATH);
     stopFactsLoader();
     console.log("\n✅ EXTRACTED CONTRACT JSON:\n", JSON.stringify(contractJSON, null, 2));
 
@@ -132,12 +167,13 @@ async function main() {
         "Assess the confidentiality clause and possible concerns.",
     ];
 
-    // OPINIONS 
+    // OPINIONS
     console.log("\n========== 🧠 CONTRACT OPINIONS & ANALYSIS ==========");
     const stopOpinionsLoader = showLoader("Analyzing contract based on instructions...");
-    const opinionsText = await handleContractOpinions(pdfText, analysisInstructions);
+    const opinionsText = await handleContractOpinions(PDFPATH, analysisInstructions);
     stopOpinionsLoader();
     console.log("\n📝 CONTRACT OPINIONS:\n", opinionsText);
-}
+};
 
+// ERROR HANDLER
 main().catch(console.error);
