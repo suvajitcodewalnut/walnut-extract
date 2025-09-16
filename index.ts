@@ -134,7 +134,7 @@ const showLoader = (message: string) => {
 
 // RUNNER
 const main = async () => {
-    const PDFPATH = "./contracts/GPT_TERMINATION_CLAUSE_CONTRACT.pdf";
+    const PDFPATH = "./contracts/GPT_NO_CONFIDENTIALITY_CLAUSE_CONTRACT.pdf";
     console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
 
     // FACTS
