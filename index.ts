@@ -7,11 +7,11 @@ import { google } from "@ai-sdk/google";
 import { z } from "zod";
 
 
-// FACTS : ContractSchema
+// SCHEMA : ContractSchema
 const contractSchema = z.object({
     contractTitle: z.string(),
     effectiveDate: z.string(),
-    terminationDate: z.string(),
+    expirationDate: z.string(),
     parties: z.array(
         z.object({
             role: z.string(),
@@ -38,29 +38,6 @@ const contractSchema = z.object({
     ),
 });
 
-// OPINIONS : OpinionSchema
-const opinionsSchema = z.object({
-    criticalRisks: z.object({
-        exists: z.boolean(),
-        details: z.string(),
-    }),
-    financialLiabilities: z.object({
-        exists: z.boolean(),
-        details: z.string(),
-    }),
-    harshPaymentTerms: z.object({
-        exists: z.boolean(),
-        details: z.string(),
-    }),
-    terminationClause: z.object({
-        exists: z.boolean(),
-        details: z.string(),
-    }),
-    confidentialityClause: z.object({
-        exists: z.boolean(),
-        details: z.string(),
-    }),
-});
 
 
 // HELPER : PDF to text converter
@@ -73,7 +50,7 @@ const handleDataExtraction = async (pdfPath: string): Promise<string> => {
     return data.text;
 };
 
-//  HELPER : Extract contract JSON from PDF text
+// HELPER : Extract contract JSON 
 const handleExtractionfromPDF = async (pdfText: string) => {
     const model = google("gemini-2.5-pro");
 
@@ -93,44 +70,58 @@ const handleExtractionfromPDF = async (pdfText: string) => {
 };
 
 
-// FUNCTION : Analysis contract based on provided instructions
+// FUNCTION : Analyze contract based on provided instructions 
 const handleContractOpinions = async (pdfText: string, instructions: string[]) => {
     const model = google("gemini-2.5-pro");
 
     const prompt = `
     You are a contract analysis expert.
-    You will provide insights strictly in JSON format that aligns with the following schema:
-    ${opinionsSchema}
-
+    You must analyze the contract text and follow the instructions provided below.
+    For each instruction, provide a detailed free-text analysis.
+    Use markdown, bullet points, lists, and clear formatting where appropriate.
+    
     Instructions to follow:
     ${instructions.map((i, idx) => `${idx + 1}. ${i}`).join("\n")}
-
-    Ensure each section includes:
-    - A boolean field ("exists") indicating if such risk/obligation is present.
-    - A "details" field with a structured free-text summary (using markdown, lists, and pointers).
 
     Contract text:
     ${pdfText}
     `;
 
-    const { object: extractedOpinions } = await generateObject({
+    const { text: extractedOpinions } = await generateText({
         model,
-        schema: opinionsSchema,
         prompt,
     });
 
     return extractedOpinions;
 };
 
+
+// HELPER : Loader
+const showLoader = (message: string) => {
+    const frames = ["⏳", "⌛"];
+    let i = 0;
+    const interval = setInterval(() => {
+        process.stdout.write(`\r${frames[i]} ${message}   `);
+        i = (i + 1) % frames.length;
+    }, 300);
+
+    return () => clearInterval(interval);
+};
+
 // RUNNER
 async function main() {
     const PDFPATH = "./contracts/GPT_CONTRACT_SAMPLE.pdf";
-    console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}`);
+    console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
+
+    // Extract Text
     const pdfText = await handleDataExtraction(PDFPATH);
 
-    // FACTS
+    // FACTS 
+    console.log("========== 📑 CONTRACT FACTS EXTRACTION ==========");
+    const stopFactsLoader = showLoader("Extracting structured contract details...");
     const contractJSON = await handleExtractionfromPDF(pdfText);
-    console.log("✅ EXTRACTED CONTRACT JSON (Facts):\n", JSON.stringify(contractJSON, null, 2));
+    stopFactsLoader();
+    console.log("\n✅ EXTRACTED CONTRACT JSON:\n", JSON.stringify(contractJSON, null, 2));
 
     // INSTRUCTIONS
     const analysisInstructions = [
@@ -141,9 +132,12 @@ async function main() {
         "Assess the confidentiality clause and possible concerns.",
     ];
 
-    // OPINIONS
-    const opinionsJSON = await handleContractOpinions(pdfText, analysisInstructions);
-    console.log("\n🧠 CONTRACT OPINIONS (Analysis):\n", JSON.stringify(opinionsJSON, null, 2));
+    // OPINIONS 
+    console.log("\n========== 🧠 CONTRACT OPINIONS & ANALYSIS ==========");
+    const stopOpinionsLoader = showLoader("Analyzing contract based on instructions...");
+    const opinionsText = await handleContractOpinions(pdfText, analysisInstructions);
+    stopOpinionsLoader();
+    console.log("\n📝 CONTRACT OPINIONS:\n", opinionsText);
 }
 
 main().catch(console.error);
