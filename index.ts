@@ -85,15 +85,24 @@ const handleExtractionfromPDF = async (pdfFilePath: string) => {
 };
 
 // FUNCTION : Analyze contract based on provided instructions
-const handleContractOpinions = async (pdfFilePath: string, instructions: string[]) => {
+const handleContractOpinions = async (pdfFilePath: string, instructionText: string) => {
     if (!fs.existsSync(pdfFilePath)) {
         throw new Error(`FILE NOT FOUND at ${pdfFilePath}`);
     }
 
-    // Convert file to base64 Data URL
     const fileBuffer = fs.readFileSync(pdfFilePath);
     const base64Data = fileBuffer.toString("base64");
     const dataUrl = `data:application/pdf;base64,${base64Data}`;
+
+    // Instruction parse
+    const instructions = instructionText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+
+    const formattedInstructions = instructions
+        .map((i, idx) => `${idx + 1}. ${i}`)
+        .join("\n");
 
     const model = google("gemini-2.5-pro");
 
@@ -101,7 +110,8 @@ const handleContractOpinions = async (pdfFilePath: string, instructions: string[
         model,
         messages: [
             {
-                role: "system", content: `
+                role: "system",
+                content: `
                     You are a senior contract analyst. 
                     Your task is to carefully analyze the contract text and generate insights **only** in clear, professional free-text format.
 
@@ -118,8 +128,8 @@ const handleContractOpinions = async (pdfFilePath: string, instructions: string[
                         - Examples or clause references (if identifiable from the text).
 
                     Instructions to follow:
-                    ${instructions.map((i, idx) => `${idx + 1}. ${i}`).join("\n")}
-                `
+                    ${formattedInstructions}
+                `,
             },
             {
                 role: "user",
@@ -158,14 +168,9 @@ const main = async () => {
     stopFactsLoader();
     console.log("\n✅ EXTRACTED CONTRACT JSON:\n", JSON.stringify(contractJSON, null, 2));
 
-    // INSTRUCTIONS
-    const analysisInstructions = [
-        "Analyze and summarize all critical risks.",
-        "Identify financial liabilities and payment obligations.",
-        "Detect and explain any harsh payment terms.",
-        "Review the termination clause for risks or red flags.",
-        "Assess the confidentiality clause and possible concerns.",
-    ];
+    // USER INPUT (string instructions)
+    const analysisInstructions = `Analyze and summarize all critical risks.Identify financial liabilities and payment obligations.Detect and explain any harsh payment terms.Review the termination clause for risks or red flags.Assess the confidentiality clause and possible concerns.
+    `;
 
     // OPINIONS
     console.log("\n========== 🧠 CONTRACT OPINIONS & ANALYSIS ==========");
