@@ -5,6 +5,9 @@ import { generateObject, generateText } from "ai";
 import { google } from "@ai-sdk/google";
 import { z } from "zod";
 
+import { CONTRACT_FACTS_PROMPT } from "./prompts/facts.prompt";
+import { CONTRACT_OPINION_PROMPT } from "./prompts/opinions.prompt";
+
 // SCHEMA : ContractSchema
 const contractSchema = z.object({
     contractTitle: z.string(),
@@ -60,16 +63,7 @@ const handleExtractionfromPDF = async (pdfFilePath: string) => {
         messages: [
             {
                 role: "system",
-                content: `
-                    You are an AI assistant specialized in **Contract Analysis**.  
-                    Your task is to extract contract details **strictly in JSON format** according to the provided schema.  
-
-                    IMPORTANT RULES:  
-                        1. Follow the schema exactly — do not invent extra fields.  
-                        2. If information is missing, return null or an empty string.  
-                        3. Always preserve formatting for dates, numbers, and currency if present.  
-                        4. Do not summarize or explain; only extract.
-                `,
+                content: CONTRACT_FACTS_PROMPT,
             },
             {
                 role: "user",
@@ -111,25 +105,7 @@ const handleContractOpinions = async (pdfFilePath: string, instructionText: stri
         messages: [
             {
                 role: "system",
-                content: `
-                    You are a senior contract analyst. 
-                    Your task is to carefully analyze the contract text and generate insights **only** in clear, professional free-text format.
-
-                    STRICT RESPONSE RULES:
-                        - Do NOT include any acknowledgments, disclaimers, or phrases like "As an AI model…" or "Sure, here’s the analysis".
-                        - Address each instruction in the order provided.
-                        - Use **structured formatting**: markdown, bullet points, numbered lists, and subheadings where appropriate.
-                        - Keep insights concise, actionable, and easy to scan.
-                        - Highlight potential issues, risks, and red flags explicitly.
-
-                    For each instruction, provide:
-                        - A short **summary line** (bolded).
-                        - Supporting details in **bullets or numbered lists**.
-                        - Examples or clause references (if identifiable from the text).
-
-                    Instructions to follow:
-                    ${formattedInstructions}
-                `,
+                content: `${CONTRACT_OPINION_PROMPT} ${formattedInstructions}`,
             },
             {
                 role: "user",
@@ -158,7 +134,7 @@ const showLoader = (message: string) => {
 
 // RUNNER
 const main = async () => {
-    const PDFPATH = "./contracts/GPT_CONTRACT_SAMPLE.pdf";
+    const PDFPATH = "./contracts/GPT_TERMINATION_CLAUSE_CONTRACT.pdf";
     console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
 
     // FACTS
