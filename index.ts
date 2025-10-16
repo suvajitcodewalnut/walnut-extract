@@ -17,8 +17,8 @@ const UNSTRACT_KEY = process.env.UNSTRACT_KEY!;
 const LLM_WHISPERER_BASE =
     process.env.LLM_WHISPERER_BASE ||
     'https://llmwhisperer-api.us-central.unstract.com/api/v2';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'models/gemini-2.0-pro';
+// const GEMINI_API_KEY = process.env.GEMINI_API_KEY; 
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'models/gemini-2.5-pro';
 const POLL_INTERVAL_MS = parseInt(process.env.POLL_INTERVAL_MS || '3000', 10);
 const POLL_TIMEOUT_MS = parseInt(process.env.POLL_TIMEOUT_MS || '300000', 10);
 
@@ -139,7 +139,16 @@ const analyzeWithGemini = async (extractedText: string, userPrompt: string) => {
             {
                 role: 'system',
                 content:
-                    'You are a contract analysis assistant. Follow the user’s instructions carefully and produce structured, concise output.',
+                    `
+                    You are an expert contract analysis assistant. Your task is to analyze the provided contract text objectively and generate structured, concise insights based strictly on the user's instructions.
+
+                    Guidelines:
+                        - Do NOT acknowledge, restate, or reference the users prompt or instructions in your output.
+                        - Focus entirely on delivering the requested analysis.
+                        - Present findings clearly and in a professional tone, suitable for legal and business contexts.
+                        - If relevant, organize responses under headings or bullet points for readability.
+                        - Avoid speculation, assumptions, or generic summaries — rely only on the provided contract content.
+                    `,
             },
             {
                 role: 'user',
