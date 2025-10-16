@@ -1,159 +1,196 @@
-// Modules
-import fs from "fs";
-import path from "path";
-import { generateObject, generateText } from "ai";
-import { google } from "@ai-sdk/google";
-import { z } from "zod";
-import { CONTRACT_FACTS_PROMPT } from "./prompts/facts.prompt";
-import { CONTRACT_OPINION_PROMPT } from "./prompts/opinions.prompt";
+// index.ts
 
-// SCHEMA : ContractSchema
-const contractSchema = z.object({
-    contractTitle: z.string(),
-    effectiveDate: z.string(),
-    expirationDate: z.string(),
-    parties: z.array(
-        z.object({
-            role: z.string(),
-            name: z.string(),
-            address: z.string(),
-        })
-    ),
-    governingLaw: z.string(),
-    paymentTerms: z.string(),
-    obligations: z.array(
-        z.object({
-            party: z.string(),
-            obligation: z.string(),
-        })
-    ),
-    clauses: z.array(
-        z.object({
-            terminationClause: z.boolean(),
-            terminationClauseStatement: z.string(),
-            confidentialityClause: z.boolean(),
-            confidentialityClauseStatement: z.string(),
-        })
-    ),
-    signatories: z.array(
-        z.object({
-            name: z.string(),
-            role: z.string(),
-            dateSigned: z.string(),
-        })
-    ),
-});
+import fs from 'fs';
+import path from 'path';
+import axios from 'axios';
+import FormData from 'form-data';
+import inquirer from 'inquirer';
+import ora from 'ora';
+import dotenv from 'dotenv';
+import { google } from '@ai-sdk/google';
+import { generateText } from 'ai';
 
-// HELPER : Extraction
-const handleExtractionfromPDF = async (pdfFilePath: string) => {
-    if (!fs.existsSync(pdfFilePath)) {
-        throw new Error(`FILE NOT FOUND at ${pdfFilePath}`);
+dotenv.config();
+
+// Environment variables
+const UNSTRACT_KEY = process.env.UNSTRACT_KEY!;
+const LLM_WHISPERER_BASE =
+    process.env.LLM_WHISPERER_BASE ||
+    'https://llmwhisperer-api.us-central.unstract.com/api/v2';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'models/gemini-2.0-pro';
+const POLL_INTERVAL_MS = parseInt(process.env.POLL_INTERVAL_MS || '3000', 10);
+const POLL_TIMEOUT_MS = parseInt(process.env.POLL_TIMEOUT_MS || '300000', 10);
+
+if (!UNSTRACT_KEY) throw new Error('UNSTRACT_KEY is required in .env');
+
+// ---------- HELPERS ----------
+
+// Sanitize whisper_hash to be safe as filename (Windows/Unix)
+const sanitizeFilename = (name: string) => name.replace(/[^a-z0-9_\-]/gi, '_');
+
+// Ensure outputs folder exists
+const ensureOutputsFolder = () => {
+    const outputsFolder = path.join(process.cwd(), 'extraction');
+    if (!fs.existsSync(outputsFolder)) fs.mkdirSync(outputsFolder, { recursive: true });
+    return outputsFolder;
+};
+
+// Find PDFs in current folder or accept a specific path
+const findPdfFiles = (folderPath: string) => {
+    const files = fs.readdirSync(folderPath);
+    return files
+        .filter((f) => f.toLowerCase().endsWith('.pdf'))
+        .map((f) => path.join(folderPath, f));
+};
+
+// Upload PDF to LLMWhisperer and get whisper_hash
+const uploadToWhisper = async (pdfPath: string) => {
+    const url = `${LLM_WHISPERER_BASE}/whisper?mode=native_text&output_mode=layout_preserving`;
+    const form = new FormData();
+    form.append('file', fs.createReadStream(pdfPath), {
+        filename: path.basename(pdfPath),
+        contentType: 'application/pdf',
+    });
+
+    const headers = { 'unstract-key': UNSTRACT_KEY, ...form.getHeaders() };
+    const resp = await axios.post(url, form, {
+        headers,
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity,
+    });
+    if (resp.status !== 202)
+        throw new Error('Whisper upload failed: ' + JSON.stringify(resp.data));
+    return resp.data.whisper_hash;
+};
+
+// Poll whisper status until processed
+const pollWhisperStatus = async (whisper_hash: string) => {
+    const spinner = ora(`Polling LLMWhisperer for ${whisper_hash}`).start();
+    const start = Date.now();
+
+    while (true) {
+        if (Date.now() - start > POLL_TIMEOUT_MS) {
+            spinner.fail('Whisper processing timed out');
+            throw new Error('Timeout waiting for LLMWhisperer');
+        }
+
+        const resp = await axios.get(`${LLM_WHISPERER_BASE}/whisper-status`, {
+            headers: { 'unstract-key': UNSTRACT_KEY },
+            params: { whisper_hash },
+        });
+
+        const status = resp.data.status;
+        spinner.text = `Status: ${status}`;
+
+        if (status === 'processed') {
+            spinner.succeed('Whisper processed successfully.');
+            return;
+        } else if (status === 'error') {
+            spinner.fail('Whisper reported error: ' + JSON.stringify(resp.data));
+            throw new Error('Whisper error');
+        }
+
+        await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    }
+};
+
+// Retrieve extracted text from Whisper
+const retrieveWhisperText = async (whisper_hash: string, outputsFolder: string) => {
+    const safeHash = sanitizeFilename(whisper_hash);
+    const spinner = ora('Retrieving extracted text...').start();
+    const resp = await axios.get(`${LLM_WHISPERER_BASE}/whisper-retrieve`, {
+        headers: { 'unstract-key': UNSTRACT_KEY },
+        params: { whisper_hash, text_only: true },
+        responseType: 'text',
+    });
+
+    if (resp.status !== 200) {
+        spinner.fail('Failed to retrieve whisper text');
+        throw new Error('Whisper retrieve failed');
     }
 
-    const fileBuffer = fs.readFileSync(pdfFilePath);
-    const base64Data = fileBuffer.toString("base64");
-    const dataUrl = `data:application/pdf;base64,${base64Data}`;
+    spinner.succeed('Text retrieved successfully.');
+    const extractedText = resp.data;
+    const extractedFile = path.join(outputsFolder, `extracted_${safeHash}.txt`);
+    fs.writeFileSync(extractedFile, extractedText, 'utf8');
+    return { extractedText, safeHash, extractedFile };
+};
 
-    const model = google("gemini-2.5-pro");
+// Ask user for a custom analysis prompt (simple CLI input)
+const getUserPrompt = async () => {
+    const answers = await inquirer.prompt([
+        {
+            type: 'input',
+            name: 'prompt',
+            message:
+                '🧠 Enter your analysis prompt (describe what you want to analyze about this contract):',
+        },
+    ]);
+    return answers.prompt.trim();
+};
 
-    const { object: extracted } = await generateObject({
+// Call Gemini API with extracted text + user prompt
+const analyzeWithGemini = async (extractedText: string, userPrompt: string) => {
+    const model = google(GEMINI_MODEL);
+    const { text: result } = await generateText({
         model,
-        schema: contractSchema,
         messages: [
             {
-                role: "system",
-                content: CONTRACT_FACTS_PROMPT,
+                role: 'system',
+                content:
+                    'You are a contract analysis assistant. Follow the user’s instructions carefully and produce structured, concise output.',
             },
             {
-                role: "user",
-                content: [
-                    { type: "file", data: dataUrl, mediaType: "application/pdf" },
-                    { type: "text", text: "Here is the attached contract PDF file to extract from." },
-                ],
+                role: 'user',
+                content: `User prompt: ${userPrompt}\n\nContract text:\n${extractedText}`,
             },
         ],
     });
 
-    return extracted;
+    return result;
 };
 
-// FUNCTION : Analyze contract based on provided instructions
-const handleContractOpinions = async (pdfFilePath: string, instructionText: string) => {
-    if (!fs.existsSync(pdfFilePath)) {
-        throw new Error(`FILE NOT FOUND at ${pdfFilePath}`);
-    }
-
-    const fileBuffer = fs.readFileSync(pdfFilePath);
-    const base64Data = fileBuffer.toString("base64");
-    const dataUrl = `data:application/pdf;base64,${base64Data}`;
-
-    // Instruction parse
-    const instructions = instructionText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0);
-
-    const formattedInstructions = instructions
-        .map((i, idx) => `${idx + 1}. ${i}`)
-        .join("\n");
-
-    const model = google("gemini-2.5-pro");
-
-    const { text: extractedOpinions } = await generateText({
-        model,
-        messages: [
-            {
-                role: "system",
-                content: `${CONTRACT_OPINION_PROMPT} ${formattedInstructions}`,
-            },
-            {
-                role: "user",
-                content: [
-                    { type: "file", data: dataUrl, mediaType: "application/pdf" },
-                    { type: "text", text: "Here is the attached contract PDF file for analysis." },
-                ],
-            },
-        ],
-    });
-
-    return extractedOpinions;
-};
-
-// HELPER : Loader
-const showLoader = (message: string) => {
-    const frames = ["⏳", "⌛", "⏳"];
-    let i = 0;
-    const interval = setInterval(() => {
-        process.stdout.write(`\r${frames[i]} ${message}   `);
-        i = (i + 1) % frames.length;
-    }, 300);
-
-    return () => clearInterval(interval);
-};
-
-// RUNNER
+// ---------- RUNNER ----------
 const main = async () => {
-    const PDFPATH = "./contracts/GPT_CONTRACT_SAMPLE.pdf";
-    console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
+    const folder = path.join(process.cwd(), 'contracts');
+    if (!fs.existsSync(folder)) throw new Error(`Folder not found: ${folder}`);
+    const pdfFiles = findPdfFiles(folder);
+    if (pdfFiles.length === 0) throw new Error('No PDFs found in contracts folder.');
 
-    // FACTS
-    console.log("========== 📑 CONTRACT FACTS EXTRACTION ==========");
-    const stopFactsLoader = showLoader("Extracting structured contract details...");
-    const contractJSON = await handleExtractionfromPDF(PDFPATH);
-    stopFactsLoader();
-    console.log("\n✅ EXTRACTED CONTRACT JSON:\n", JSON.stringify(contractJSON, null, 2));
+    const outputsFolder = ensureOutputsFolder();
 
-    // USER INPUT (string instructions)
-    const analysisInstructions = `Analyze and summarize all critical risks.Identify financial liabilities and payment obligations.Detect and explain any harsh payment terms.Review the termination clause for risks or red flags.Assess the confidentiality clause and possible concerns. If the termination clause is less than 15days, mark it as red flag.
-    `;
+    for (const pdfPath of pdfFiles) {
+        console.log(`\n📄 Processing: ${path.basename(pdfPath)}\n`);
 
-    // OPINIONS
-    console.log("\n========== 🧠 CONTRACT OPINIONS & ANALYSIS ==========");
-    const stopOpinionsLoader = showLoader("Analyzing contract based on instructions...");
-    const opinionsText = await handleContractOpinions(PDFPATH, analysisInstructions);
-    stopOpinionsLoader();
-    console.log("\n📝 CONTRACT OPINIONS:\n", opinionsText);
+        // Upload & extract
+        const whisper_hash = await uploadToWhisper(pdfPath);
+        await pollWhisperStatus(whisper_hash);
+        const { extractedText, safeHash, extractedFile } = await retrieveWhisperText(
+            whisper_hash,
+            outputsFolder
+        );
+
+        console.log(`\n✅ Extracted text saved: ${extractedFile}`);
+
+        // Get custom prompt
+        const userPrompt = await getUserPrompt();
+        console.log('\n🧠 Running Gemini analysis...');
+        const spinner = ora('Analyzing...').start();
+        const analysis = await analyzeWithGemini(extractedText, userPrompt);
+        spinner.succeed('Analysis complete');
+
+        // Show output
+        console.log(`\n===== ANALYSIS OUTPUT =====\n${analysis}\n===========================\n`);
+
+        // Save analysis
+        const analysisFile = path.join(outputsFolder, `analysis_${safeHash}.txt`);
+        fs.writeFileSync(analysisFile, analysis, 'utf8');
+        console.log(`Analysis saved to: ${analysisFile}\n`);
+    }
 };
 
-// ERROR HANDLER
-main().catch(console.error);
+main().catch((err) => {
+    console.error('\n❌ Error:', err.message || err);
+    process.exit(1);
+});
