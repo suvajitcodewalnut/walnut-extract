@@ -25,18 +25,16 @@ const POLL_TIMEOUT_MS = parseInt(process.env.POLL_TIMEOUT_MS || '300000', 10);
 if (!UNSTRACT_KEY) throw new Error('UNSTRACT_KEY is required in .env');
 
 // ---------- HELPERS ----------
-
-// Sanitize whisper_hash to be safe as filename (Windows/Unix)
 const sanitizeFilename = (name: string) => name.replace(/[^a-z0-9_\-]/gi, '_');
 
-// Ensure outputs folder exists
+// Extraction-folder-fall-safe check
 const ensureOutputsFolder = () => {
     const outputsFolder = path.join(process.cwd(), 'extraction');
     if (!fs.existsSync(outputsFolder)) fs.mkdirSync(outputsFolder, { recursive: true });
     return outputsFolder;
 };
 
-// Find PDFs in current folder or accept a specific path
+// Checking for pdf contract file
 const findPdfFiles = (folderPath: string) => {
     const files = fs.readdirSync(folderPath);
     return files
@@ -44,11 +42,11 @@ const findPdfFiles = (folderPath: string) => {
         .map((f) => path.join(folderPath, f));
 };
 
-// Upload PDF to LLMWhisperer and get whisper_hash
+// Upload : LLMWhisperer
 const uploadToWhisper = async (pdfPath: string) => {
     const url = `${LLM_WHISPERER_BASE}/whisper?mode=native_text&output_mode=layout_preserving`;
     const form = new FormData();
-    form.append('file', fs.createReadStream(pdfPath), {
+    form.append('📂 FILE', fs.createReadStream(pdfPath), {
         filename: path.basename(pdfPath),
         contentType: 'application/pdf',
     });
@@ -60,19 +58,19 @@ const uploadToWhisper = async (pdfPath: string) => {
         maxContentLength: Infinity,
     });
     if (resp.status !== 202)
-        throw new Error('Whisper upload failed: ' + JSON.stringify(resp.data));
+        throw new Error('⛔ WHISPER UPLOAD ERROR: ' + JSON.stringify(resp.data));
     return resp.data.whisper_hash;
 };
 
-// Poll whisper status until processed
+// Polling : LLMWhisperer status 
 const pollWhisperStatus = async (whisper_hash: string) => {
-    const spinner = ora(`Polling LLMWhisperer for ${whisper_hash}`).start();
+    const spinner = ora(`⚠️ POLLING LLM WHISPERER FOR :${whisper_hash}`).start();
     const start = Date.now();
 
     while (true) {
         if (Date.now() - start > POLL_TIMEOUT_MS) {
-            spinner.fail('Whisper processing timed out');
-            throw new Error('Timeout waiting for LLMWhisperer');
+            spinner.fail('⌛ PROCESSING TIMEOUT!');
+            throw new Error('😒 TIMEOUT WAITING FOR LLM WHISPERER');
         }
 
         const resp = await axios.get(`${LLM_WHISPERER_BASE}/whisper-status`, {
@@ -81,21 +79,21 @@ const pollWhisperStatus = async (whisper_hash: string) => {
         });
 
         const status = resp.data.status;
-        spinner.text = `Status: ${status}`;
+        spinner.text = `STATUS: ${status}`;
 
         if (status === 'processed') {
-            spinner.succeed('Whisper processed successfully.');
+            spinner.succeed('🦾 WHISPER PROCESSED SUCCESSFULLY!');
             return;
         } else if (status === 'error') {
-            spinner.fail('Whisper reported error: ' + JSON.stringify(resp.data));
-            throw new Error('Whisper error');
+            spinner.fail('🔗 REPORTED ERROR: ' + JSON.stringify(resp.data));
+            throw new Error('⛔ WISHER ERROR');
         }
 
         await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
 };
 
-// Retrieve extracted text from Whisper
+// Retrieval : LLMWhisperer output
 const retrieveWhisperText = async (whisper_hash: string, outputsFolder: string) => {
     const safeHash = sanitizeFilename(whisper_hash);
     const spinner = ora('Retrieving extracted text...').start();
@@ -106,31 +104,31 @@ const retrieveWhisperText = async (whisper_hash: string, outputsFolder: string) 
     });
 
     if (resp.status !== 200) {
-        spinner.fail('Failed to retrieve whisper text');
-        throw new Error('Whisper retrieve failed');
+        spinner.fail('🫥 FAILED TO RETRIEVE WHISPER TEXT!');
+        throw new Error('⛔ WHISPER RETRIEVAL FAILED!');
     }
 
-    spinner.succeed('Text retrieved successfully.');
+    spinner.succeed('✅ TEXT RETRIEVED SUCCESSFULLY!');
     const extractedText = resp.data;
-    const extractedFile = path.join(outputsFolder, `extracted_${safeHash}.txt`);
+    const extractedFile = path.join(outputsFolder, `EXTRACTED_${safeHash}.txt`);
     fs.writeFileSync(extractedFile, extractedText, 'utf8');
     return { extractedText, safeHash, extractedFile };
 };
 
-// Ask user for a custom analysis prompt (simple CLI input)
+// User : Custom prompt
 const getUserPrompt = async () => {
     const answers = await inquirer.prompt([
         {
             type: 'input',
             name: 'prompt',
             message:
-                '🧠 Enter your analysis prompt (describe what you want to analyze about this contract):',
+                '✒️ ENTER YOUR ANALYSIS PROMPT ( 🔗 Describe what you want to analyze about this contract ) :',
         },
     ]);
     return answers.prompt.trim();
 };
 
-// Call Gemini API with extracted text + user prompt
+// AI : Analysis
 const analyzeWithGemini = async (extractedText: string, userPrompt: string) => {
     const model = google(GEMINI_MODEL);
     const { text: result } = await generateText({
@@ -163,14 +161,14 @@ const analyzeWithGemini = async (extractedText: string, userPrompt: string) => {
 // ---------- RUNNER ----------
 const main = async () => {
     const folder = path.join(process.cwd(), 'contracts');
-    if (!fs.existsSync(folder)) throw new Error(`Folder not found: ${folder}`);
+    if (!fs.existsSync(folder)) throw new Error(`😒 FOLDER NOT FOUND: ${folder}`);
     const pdfFiles = findPdfFiles(folder);
-    if (pdfFiles.length === 0) throw new Error('No PDFs found in contracts folder.');
+    if (pdfFiles.length === 0) throw new Error('👎NO CONTRACT FOUND!');
 
     const outputsFolder = ensureOutputsFolder();
 
     for (const pdfPath of pdfFiles) {
-        console.log(`\n📄 Processing: ${path.basename(pdfPath)}\n`);
+        console.log(`\n 📂 PROCESSING: ${path.basename(pdfPath)}\n`);
 
         // Upload & extract
         const whisper_hash = await uploadToWhisper(pdfPath);
@@ -184,22 +182,22 @@ const main = async () => {
 
         // Get custom prompt
         const userPrompt = await getUserPrompt();
-        console.log('\n🧠 Running Gemini analysis...');
-        const spinner = ora('Analyzing...').start();
+        console.log('\n🧠 RUNNING GEMINI ANALYSIS ...');
+        const spinner = ora('PROCESSING').start();
         const analysis = await analyzeWithGemini(extractedText, userPrompt);
-        spinner.succeed('Analysis complete');
+        spinner.succeed('✅ ANALYSIS COMPLETE');
 
         // Show output
         console.log(`\n===== ANALYSIS OUTPUT =====\n${analysis}\n===========================\n`);
 
         // Save analysis
-        const analysisFile = path.join(outputsFolder, `analysis_${safeHash}.txt`);
+        const analysisFile = path.join(outputsFolder, `ANALYSIS_${safeHash}.txt`);
         fs.writeFileSync(analysisFile, analysis, 'utf8');
         console.log(`Analysis saved to: ${analysisFile}\n`);
     }
 };
 
 main().catch((err) => {
-    console.error('\n❌ Error:', err.message || err);
+    console.error('\n ⚠️ ERROR:', err.message || err);
     process.exit(1);
 });
