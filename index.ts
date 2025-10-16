@@ -4,7 +4,6 @@ import path from "path";
 import { generateObject, generateText } from "ai";
 import { google } from "@ai-sdk/google";
 import { z } from "zod";
-
 import { CONTRACT_FACTS_PROMPT } from "./prompts/facts.prompt";
 import { CONTRACT_OPINION_PROMPT } from "./prompts/opinions.prompt";
 
@@ -122,7 +121,7 @@ const handleContractOpinions = async (pdfFilePath: string, instructionText: stri
 
 // HELPER : Loader
 const showLoader = (message: string) => {
-    const frames = ["⏳", "⌛"];
+    const frames = ["⏳", "⌛", "⏳"];
     let i = 0;
     const interval = setInterval(() => {
         process.stdout.write(`\r${frames[i]} ${message}   `);
@@ -134,7 +133,7 @@ const showLoader = (message: string) => {
 
 // RUNNER
 const main = async () => {
-    const PDFPATH = "./contracts/GPT_NO_CONFIDENTIALITY_CLAUSE_CONTRACT.pdf";
+    const PDFPATH = "./contracts/GPT_CONTRACT_SAMPLE.pdf";
     console.log(`📂 READING PDF FROM: ${path.resolve(__dirname, PDFPATH)}\n`);
 
     // FACTS
@@ -145,7 +144,7 @@ const main = async () => {
     console.log("\n✅ EXTRACTED CONTRACT JSON:\n", JSON.stringify(contractJSON, null, 2));
 
     // USER INPUT (string instructions)
-    const analysisInstructions = `Analyze and summarize all critical risks.Identify financial liabilities and payment obligations.Detect and explain any harsh payment terms.Review the termination clause for risks or red flags.Assess the confidentiality clause and possible concerns.
+    const analysisInstructions = `Analyze and summarize all critical risks.Identify financial liabilities and payment obligations.Detect and explain any harsh payment terms.Review the termination clause for risks or red flags.Assess the confidentiality clause and possible concerns. If the termination clause is less than 15days, mark it as red flag.
     `;
 
     // OPINIONS
