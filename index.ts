@@ -150,7 +150,7 @@ const analyzeWithGemini = async (extractedText: string, userPrompt: string) => {
             },
             {
                 role: 'user',
-                content: `User prompt: ${userPrompt}\n\nContract text:\n${extractedText}`,
+                content: `USER PROMPT: ${userPrompt}\n\nCONTRACT TEXT:\n${extractedText}`,
             },
         ],
     });
